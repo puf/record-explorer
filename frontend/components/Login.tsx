@@ -22,7 +22,7 @@ export function Login() {
     <main className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
       <div className="max-w-md w-full bg-white rounded-lg shadow-md p-8">
         <h1 className="text-2xl font-bold text-gray-900 mb-2">Record Explorer</h1>
-        <p className="text-gray-600 mb-6">Browse and manage your AT Protocol records.</p>
+        <p className="text-gray-600 mb-6">Browse your AT Protocol records.</p>
         {error && (
           <p role="alert" className="mb-4 p-3 bg-red-100 border border-red-400 text-red-700 rounded text-sm">
             {error}

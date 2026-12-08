@@ -5,6 +5,7 @@ export interface BookRecord {
   hiveId: string;
   createdAt: string;
   status: string;
+  format?: string;
   bookProgress?: {
     currentPage?: number;
     totalPages?: number;
@@ -34,7 +35,7 @@ export type BookStatus =
 
 export const STATUS_LABELS: Record<BookStatus, string> = {
   "buzz.bookhive.defs#finished": "Finished",
-  "buzz.bookhive.defs#reading": "Currently Reading",
+  "buzz.bookhive.defs#reading": "Currently reading",
   "buzz.bookhive.defs#wantToRead": "Want to Read",
   "buzz.bookhive.defs#abandoned": "Abandoned",
   "buzz.bookhive.defs#owned": "Owned",

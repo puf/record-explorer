@@ -1,6 +1,7 @@
-import type { AtProtoRecord, BookStatus } from "../../shared/types.ts";
+import type { AtProtoRecord, BookRecord, BookStatus } from "../../shared/types.ts";
 
 export type BookSort =
+  | "reading-first"
   | "activity-desc"
   | "finished-desc"
   | "started-desc"
@@ -12,6 +13,7 @@ export type BookSort =
   | "pds";
 
 export const BOOK_SORT_OPTIONS: Array<{ value: BookSort; label: string }> = [
+  { value: "reading-first", label: "Reading, then finished" },
   { value: "activity-desc", label: "Recent reading activity" },
   { value: "finished-desc", label: "Recently finished" },
   { value: "started-desc", label: "Recently started" },
@@ -56,6 +58,31 @@ export function getLastActivityAt(record: AtProtoRecord): number {
   );
 }
 
+export const BOOK_SECTIONS = ["Currently reading", "Finished", "Other books"];
+
+export function bookSection(book: BookRecord): number {
+  switch (book.status) {
+    case "buzz.bookhive.defs#reading": return 0;
+    case "buzz.bookhive.defs#finished": return 1;
+    default: return 2;
+  }
+}
+
+export function bookListDate(book: BookRecord): { label: string; value?: string } {
+  switch (book.status) {
+    case "buzz.bookhive.defs#reading": {
+      const updatedAt = book.bookProgress?.updatedAt;
+      return Number.isFinite(timestamp(updatedAt))
+        ? { label: "Progress updated", value: updatedAt }
+        : { label: "Started", value: book.startedAt };
+    }
+    case "buzz.bookhive.defs#finished":
+      return { label: "Finished", value: book.finishedAt };
+    default:
+      return { label: "Added", value: book.createdAt };
+  }
+}
+
 function compareBooks(
   first: AtProtoRecord,
   second: AtProtoRecord,
@@ -67,6 +94,10 @@ function compareBooks(
   );
 
   switch (sort) {
+    case "reading-first":
+      return bookSection(first.value) - bookSection(second.value) ||
+        timestamp(bookListDate(second.value).value) - timestamp(bookListDate(first.value).value) ||
+        titleComparison;
     case "activity-desc":
       return getLastActivityAt(second) - getLastActivityAt(first) ||
         titleComparison;

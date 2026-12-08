@@ -3,9 +3,11 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { secureHeaders } from "hono/secure-headers";
 import { isExpectedSessionError } from "@atproto/oauth-client-node";
 import type { NodeOAuthClientOptions } from "@atproto/oauth-client-node";
-import { BOOK_SCOPE, bookRoutes } from "./books.ts";
+import { bookRoutes } from "./books.ts";
 import { LOGIN_TTL } from "./storage.ts";
 import type { openStores } from "./storage.ts";
+
+const OAUTH_SCOPE = "atproto";
 
 export interface ExplorerOAuthSession {
   did: string;
@@ -13,7 +15,7 @@ export interface ExplorerOAuthSession {
 }
 
 export interface ExplorerOAuth {
-  authorize: (did: string, options: { state: string; scope: typeof BOOK_SCOPE }) => Promise<URL>;
+  authorize: (did: string, options: { state: string; scope: typeof OAUTH_SCOPE }) => Promise<URL>;
   callback: (params: URLSearchParams) => Promise<{ session: ExplorerOAuthSession; state: string | null }>;
   restore: (did: string) => Promise<ExplorerOAuthSession>;
   browserState: (state: string) => Promise<string | undefined>;
@@ -25,7 +27,7 @@ export function clientMetadata(origin: string): NodeOAuthClientOptions["clientMe
     client_name: "Record Explorer",
     client_uri: origin,
     redirect_uris: [`${origin}/oauth/callback`],
-    scope: BOOK_SCOPE,
+    scope: OAUTH_SCOPE,
     grant_types: ["authorization_code", "refresh_token"],
     response_types: ["code"],
     application_type: "web",
@@ -79,7 +81,7 @@ export function createApp({ origin, ownerDid, ownerHandle, oauth, stores }: AppO
     c.header("Cache-Control", "no-store");
     const token = stores.newLoginToken();
     try {
-      const url = await oauth.authorize(ownerDid, { state: token, scope: BOOK_SCOPE });
+      const url = await oauth.authorize(ownerDid, { state: token, scope: OAUTH_SCOPE });
       setCookie(c, LOGIN_COOKIE, token, { ...COOKIE_OPTIONS, maxAge: LOGIN_TTL });
       return c.json({ url: url.href });
     } catch (error) {
@@ -133,7 +135,7 @@ export function createApp({ origin, ownerDid, ownerHandle, oauth, stores }: AppO
     return c.json({ valid: false });
   });
 
-  app.use("/api/books/*", async (c, next) => {
+  app.use("/api/books", async (c, next) => {
     c.header("Cache-Control", "no-store");
     const token = getCookie(c, SESSION_COOKIE);
     if (!token || await stores.getBrowserSession(token) !== ownerDid) {

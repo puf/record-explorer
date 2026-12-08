@@ -1,6 +1,6 @@
 # Record Explorer
 
-Browse and manage your AT Protocol records. The Books view lists BookHive records directly from the account’s personal data server and supports title and author search, sorting by recent reading activity, and individual and bulk status edits. The Tools view retains Book Explorer’s Goodreads CSV tools.
+Browse your AT Protocol records. The read-only Books view lists BookHive records directly from the account’s personal data server. It puts current reads first, followed by finished books, and supports title and author search. Select a title to see the book’s reading details or inspect the original record.
 
 The hosted app runs on the Mac mini behind Cloudflare Tunnel. Sign-in is limited to the configured AT Protocol account. [Record Explorer](https://record-explorer.puf.casa)
 
@@ -20,7 +20,7 @@ node --env-file=.env backend/server.ts
 
 The server listens on IPv4 loopback. The home page and health endpoint can be checked there. OAuth needs the public HTTPS origin in `BASE_URL`, with `/client-metadata.json` reachable by the authorization server and `/oauth/callback` reachable by the browser. Resolve the owner’s handle to its DID before configuring the server. The DID is the account identifier checked during OAuth.
 
-Books stay on the PDS. SQLite stores expiring browser and OAuth sessions, including OAuth proof keys. A fresh deployment starts with a fresh sign-in. Book status edits request update-only permission for `buzz.bookhive.book` and use the current record CID to detect concurrent edits.
+Books stay on the PDS. SQLite stores expiring browser and OAuth sessions, including OAuth proof keys. A fresh deployment starts with a fresh sign-in. Sign-in requests the base `atproto` scope.
 
 ## Mac mini deployment
 

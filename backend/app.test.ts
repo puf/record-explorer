@@ -8,7 +8,6 @@ import type { ExplorerOAuth } from "./app.ts";
 const ownerDid = "did:plc:r5shvvsyaq3kfatc3novwud6";
 const origin = "https://record-explorer.puf.casa";
 const uri = `at://${ownerDid}/buzz.bookhive.book/example`;
-const status = "buzz.bookhive.defs#finished";
 
 const json = (value: unknown, status = 200) => Response.json(value, { status });
 
@@ -20,6 +19,7 @@ function fixture(fetchHandler: ExplorerOAuthSession["fetchHandler"] = async () =
   let restoreError: Error | undefined;
   const oauth: ExplorerOAuth = {
     async authorize(input, options) {
+      assert.equal(options.scope, "atproto");
       clientDid = input;
       appState = options.state;
       return new URL("https://authorization.example/authorize");
@@ -70,14 +70,14 @@ function fixture(fetchHandler: ExplorerOAuthSession["fetchHandler"] = async () =
 
 type ExplorerOAuthSession = Awaited<ReturnType<ExplorerOAuth["restore"]>>;
 
-test("OAuth metadata is public, stable, and requests BookHive update permission", async () => {
+test("OAuth metadata is public, stable, and requests only the base scope", async () => {
   const { app } = fixture();
   const response = await app.request("/client-metadata.json", { headers: { host: "ignored.example" } });
   assert.equal(response.status, 200);
   const metadata = await response.json();
   assert.equal(metadata.client_id, `${origin}/client-metadata.json`);
   assert.deepEqual(metadata.redirect_uris, [`${origin}/oauth/callback`]);
-  assert.equal(metadata.scope, "atproto repo:buzz.bookhive.book?action=update");
+  assert.equal(metadata.scope, "atproto");
   assert.equal((await app.request("/api/books")).status, 401);
 });
 
@@ -118,28 +118,18 @@ test("book listing fetches every PDS page", async () => {
   assert.deepEqual(await response.json(), { books: [1, 2] });
 });
 
-test("book update preserves record fields and uses the current CID", async () => {
-  const existing = { $type: "buzz.bookhive.book", status: "reading", format: "ebook" };
-  const { app, signIn } = fixture(async (path, init) => {
-    if (path.startsWith("/xrpc/com.atproto.repo.getRecord?")) return json({ value: existing, cid: "before" });
-    assert.equal(path, "/xrpc/com.atproto.repo.putRecord");
-    assert.deepEqual(JSON.parse(String(init?.body)), {
-      repo: ownerDid, collection: "buzz.bookhive.book", rkey: "example",
-      record: { ...existing, status }, swapRecord: "before",
-    });
-    return json({ uri, cid: "after" });
+test("the signed-in Books API has no status update route", async () => {
+  const { app, signIn } = fixture(async () => {
+    assert.fail("The retired route must not contact the PDS");
   });
-  const cookie = await signIn();
-  const options = {
+  const response = await app.request(`/api/books/${encodeURIComponent(uri)}/status`, {
     method: "PUT",
-    headers: { origin, cookie, "content-type": "application/json" },
-    body: JSON.stringify({ status }),
-  };
-  const other = uri.replace("buzz.bookhive.book", "app.bsky.feed.post");
-  assert.equal((await app.request(`/api/books/${encodeURIComponent(other)}/status`, options)).status, 403);
-  const response = await app.request(`/api/books/${encodeURIComponent(uri)}/status`, options);
-  assert.equal(response.status, 200);
-  assert.equal((await response.json()).cid, "after");
+    headers: {
+      origin, cookie: await signIn(), "content-type": "application/json",
+    },
+    body: JSON.stringify({ status: "buzz.bookhive.defs#finished" }),
+  });
+  assert.equal(response.status, 404);
 });
 
 test("an invalid OAuth session clears the browser session and asks the owner to sign in", async () => {

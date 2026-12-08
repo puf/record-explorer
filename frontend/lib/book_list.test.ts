@@ -157,3 +157,33 @@ test("original PDS order is preserved without mutating the input", () => {
     "Middle",
   ]);
 });
+
+test("reading-first puts current reads by progress ahead of finished books by finish date", () => {
+  const reading = "buzz.bookhive.defs#reading";
+  const finished = "buzz.bookhive.defs#finished";
+  const records = [
+    book("Recently added", { createdAt: "2026-12-01" }),
+    book("Earlier finish", {
+      status: finished, finishedAt: "2026-10-03",
+      bookProgress: { updatedAt: "2026-12-05" },
+    }),
+    book("Reading, unknown date", { status: reading }),
+    book("Most recent finish", { status: finished, finishedAt: "2026-11-30" }),
+    book("Reading, just started", {
+      status: reading, startedAt: "2026-11-21",
+      bookProgress: { updatedAt: "not a date" },
+    }),
+    book("Most recent progress", {
+      status: reading, startedAt: "2026-10-02",
+      bookProgress: { updatedAt: "2026-11-27" },
+    }),
+    book("Finished, unknown date", { status: finished }),
+  ];
+  const sorted = filterAndSortBooks(records, {
+    searchQuery: "", statusFilter: null, sort: "reading-first",
+  });
+  assert.deepEqual(sorted.map(({ value }) => value.title), [
+    "Most recent progress", "Reading, just started", "Reading, unknown date",
+    "Most recent finish", "Earlier finish", "Finished, unknown date", "Recently added",
+  ]);
+});
