@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { NodeOAuthClient } from "@atproto/oauth-client-node";
+import { NodeOAuthClient, requestLocalLock } from "@atproto/oauth-client-node";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { clientMetadata, createApp } from "./app.ts";
@@ -32,6 +32,7 @@ const client = new NodeOAuthClient({
   clientMetadata: clientMetadata(baseUrl.origin),
   stateStore: stores.stateStore,
   sessionStore: stores.sessionStore,
+  requestLock: requestLocalLock,
   fetch: limitResponse(fetch),
 });
 

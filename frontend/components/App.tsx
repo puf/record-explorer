@@ -134,6 +134,8 @@ export function App() {
           "success",
           `Found ${data.books.length} books in your collection`,
         );
+      } else if (response.status === 401) {
+        await handleLogout();
       } else {
         const errorMsg = data.error || "Failed to fetch books";
         setError(errorMsg);

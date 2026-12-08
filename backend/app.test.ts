@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { TokenInvalidError } from "@atproto/oauth-client-node";
 import { createApp } from "./app.ts";
 import { openStores } from "./storage.ts";
 import type { ExplorerOAuth } from "./app.ts";
@@ -16,6 +17,7 @@ function fixture(fetchHandler: ExplorerOAuthSession["fetchHandler"] = async () =
   let appState = "";
   let did = ownerDid;
   let clientDid = "";
+  let restoreError: Error | undefined;
   const oauth: ExplorerOAuth = {
     async authorize(input, options) {
       clientDid = input;
@@ -26,6 +28,7 @@ function fixture(fetchHandler: ExplorerOAuthSession["fetchHandler"] = async () =
       return { session: { did, fetchHandler }, state: appState };
     },
     async restore() {
+      if (restoreError) throw restoreError;
       return { did, fetchHandler };
     },
     async browserState(state) {
@@ -53,7 +56,16 @@ function fixture(fetchHandler: ExplorerOAuthSession["fetchHandler"] = async () =
       .find((value) => value.startsWith("__Host-record-explorer-session="))
       ?.split(";")[0] ?? "";
   }
-  return { app, stores, beginLogin, finishLogin, signIn, clientDid: () => clientDid, setDid: (value: string) => { did = value; } };
+  return {
+    app,
+    stores,
+    beginLogin,
+    finishLogin,
+    signIn,
+    clientDid: () => clientDid,
+    setDid(value: string) { did = value; },
+    failRestore(error: Error) { restoreError = error; },
+  };
 }
 
 type ExplorerOAuthSession = Awaited<ReturnType<ExplorerOAuth["restore"]>>;
@@ -128,4 +140,13 @@ test("book update preserves record fields and uses the current CID", async () =>
   const response = await app.request(`/api/books/${encodeURIComponent(uri)}/status`, options);
   assert.equal(response.status, 200);
   assert.equal((await response.json()).cid, "after");
+});
+
+test("an invalid OAuth session clears the browser session and asks the owner to sign in", async () => {
+  const { app, signIn, failRestore } = fixture();
+  const cookie = await signIn();
+  failRestore(new TokenInvalidError(ownerDid));
+  assert.equal((await app.request("/api/books", { headers: { cookie } })).status, 401);
+  const session = await app.request("/api/auth/session", { headers: { cookie } });
+  assert.deepEqual(await session.json(), { valid: false });
 });

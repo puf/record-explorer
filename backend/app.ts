@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { secureHeaders } from "hono/secure-headers";
+import { isExpectedSessionError } from "@atproto/oauth-client-node";
 import type { NodeOAuthClientOptions } from "@atproto/oauth-client-node";
 import { BOOK_SCOPE, bookRoutes } from "./books.ts";
 import { LOGIN_TTL } from "./storage.ts";
@@ -143,13 +144,12 @@ export function createApp({ origin, ownerDid, ownerHandle, oauth, stores }: AppO
     try {
       session = await oauth.restore(ownerDid);
     } catch (error) {
-      const name = (error as Error).name;
-      if (name === "TokenRevokedError" || name === "TokenInvalidError") {
+      if (isExpectedSessionError(error)) {
         await stores.deleteBrowserSession(token);
         deleteCookie(c, SESSION_COOKIE, COOKIE_OPTIONS);
         return c.json({ error: "Please sign in again." }, 401);
       }
-      console.error("Could not restore owner OAuth session", name);
+      console.error("Could not restore owner OAuth session", (error as Error).name);
       return c.json({ error: "The PDS session is temporarily unavailable." }, 502);
     }
     if (session.did !== ownerDid) return c.json({ error: "Authentication required." }, 401);

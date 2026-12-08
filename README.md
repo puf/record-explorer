@@ -24,7 +24,7 @@ Books stay on the PDS. SQLite stores expiring browser and OAuth sessions, includ
 
 ## Mac mini deployment
 
-Build in the release directory, then save the configuration at `~/Library/Application Support/Record Explorer/record-explorer.env` with mode `0600`. Set `SQLITE_PATH` to an absolute path in that same private directory so the database survives release changes. The production origin is `https://record-explorer.puf.casa` on port `8091`; the tunnel can target `http://localhost:8091`.
+Build in the release directory, then save the configuration at `~/Library/Application Support/Record Explorer/record-explorer.env` with mode `0600`. Set `SQLITE_PATH` to an absolute path in that same private directory so the database survives release changes. The production origin is `https://record-explorer.puf.casa` on port `8091`. The tunnel can target `http://localhost:8091`.
 
 Run `deploy/install-mac-mini.sh` as the Mac mini user with an active macOS login session. It uses Homebrew's Node and installs the `com.puf.record-explorer` LaunchAgent. Check `/api/health` locally and through the tunnel. Logs are in `~/Library/Application Support/Record Explorer`.
 
