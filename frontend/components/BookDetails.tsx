@@ -69,6 +69,16 @@ export function BookDetails({ record, onClose }: { record: AtProtoRecord; onClos
 
       <details className="mt-5 border-t border-gray-200 pt-4">
         <summary className="cursor-pointer text-sm font-medium">Record details</summary>
+        {record.uri.startsWith("at://") && (
+          <a
+            href={`https://pdsls.dev/${record.uri}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-3 inline-block text-sm font-medium text-blue-800 hover:underline"
+          >
+            Open in PDSls
+          </a>
+        )}
         <dl className="mt-3 space-y-2 text-sm">
           <div><dt className="text-gray-600">AT URI</dt><dd className="break-all font-mono">{record.uri}</dd></div>
           <div><dt className="text-gray-600">CID</dt><dd className="break-all font-mono">{record.cid}</dd></div>
