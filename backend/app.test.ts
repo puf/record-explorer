@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { TokenInvalidError } from "@atproto/oauth-client-node";
-import { createApp } from "./app.ts";
+import { JoseKey, NodeOAuthClient, requestLocalLock, TokenInvalidError } from "@atproto/oauth-client-node";
+import { clientMetadata, createApp } from "./app.ts";
 import { openStores } from "./storage.ts";
 import type { ExplorerOAuth } from "./app.ts";
 
 const ownerDid = "did:plc:r5shvvsyaq3kfatc3novwud6";
 const origin = "https://record-explorer.puf.casa";
+const day = 24 * 60 * 60 * 1000;
+const signingKey = await JoseKey.generate(["ES256"], "test-client");
 const uri = `at://${ownerDid}/buzz.bookhive.book/example`;
 
 const json = (value: unknown, status = 200) => Response.json(value, { status });
@@ -35,7 +37,16 @@ function fixture(fetchHandler: ExplorerOAuthSession["fetchHandler"] = async () =
       return state === "server-state" ? appState : undefined;
     },
   };
-  const app = createApp({ origin, ownerDid, ownerHandle: "puf.io", stores, oauth });
+  const client = new NodeOAuthClient({
+    clientMetadata: clientMetadata(origin),
+    keyset: [signingKey],
+    stateStore: stores.stateStore,
+    sessionStore: stores.sessionStore,
+    requestLock: requestLocalLock,
+  });
+  const app = createApp({
+    origin, metadata: client.clientMetadata, ownerDid, ownerHandle: "puf.io", stores, oauth,
+  });
   const cookie = (response: Response) => response.headers.get("set-cookie")?.split(";")[0] ?? "";
 
   async function beginLogin() {
@@ -70,7 +81,7 @@ function fixture(fetchHandler: ExplorerOAuthSession["fetchHandler"] = async () =
 
 type ExplorerOAuthSession = Awaited<ReturnType<ExplorerOAuth["restore"]>>;
 
-test("OAuth metadata is public, stable, and requests only the base scope", async () => {
+test("OAuth metadata advertises confidential auth and only the public signing key", async () => {
   const { app } = fixture();
   const response = await app.request("/client-metadata.json", { headers: { host: "ignored.example" } });
   assert.equal(response.status, 200);
@@ -78,6 +89,14 @@ test("OAuth metadata is public, stable, and requests only the base scope", async
   assert.equal(metadata.client_id, `${origin}/client-metadata.json`);
   assert.deepEqual(metadata.redirect_uris, [`${origin}/oauth/callback`]);
   assert.equal(metadata.scope, "atproto");
+  assert.equal(metadata.token_endpoint_auth_method, "private_key_jwt");
+  assert.equal(metadata.token_endpoint_auth_signing_alg, "ES256");
+  assert.equal(metadata.jwks.keys.length, 1);
+  const [key] = metadata.jwks.keys;
+  assert.equal(key.kty, "EC");
+  assert.equal(key.crv, "P-256");
+  assert.equal(typeof key.kid, "string");
+  assert.equal(Object.hasOwn(key, "d"), false);
   assert.equal((await app.request("/api/books")).status, 401);
 });
 
@@ -139,4 +158,32 @@ test("an invalid OAuth session clears the browser session and asks the owner to 
   assert.equal((await app.request("/api/books", { headers: { cookie } })).status, 401);
   const session = await app.request("/api/auth/session", { headers: { cookie } });
   assert.deepEqual(await session.json(), { valid: false });
+});
+
+test("opening Books renews a long-lived cookie and session", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-09T00:00:00Z") });
+  const { app, signIn } = fixture(async () => json({ records: [] }));
+  const cookie = await signIn();
+
+  t.mock.timers.tick(75 * day);
+  const openBooks = () => app.request("/api/books", { headers: { cookie } });
+  const refreshed = await openBooks();
+  assert.equal(refreshed.status, 200);
+  assert.ok(refreshed.headers.getSetCookie().some((header) =>
+    header.startsWith(cookie + ";") && header.includes("Max-Age=15552000")
+  ));
+
+  t.mock.timers.tick(106 * day);
+  assert.equal((await openBooks()).status, 200);
+
+  t.mock.timers.tick(180 * day);
+  assert.equal((await openBooks()).status, 401);
+});
+
+test("renewal cannot recreate a browser session after sign-out", async () => {
+  const stores = openStores(":memory:");
+  const token = await stores.createBrowserSession(ownerDid);
+  await stores.deleteBrowserSession(token);
+  assert.equal(stores.renewBrowserSession(token, ownerDid), false);
+  assert.equal(await stores.getBrowserSession(token), undefined);
 });

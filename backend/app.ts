@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { secureHeaders } from "hono/secure-headers";
 import { isExpectedSessionError } from "@atproto/oauth-client-node";
-import type { NodeOAuthClientOptions } from "@atproto/oauth-client-node";
+import type { NodeOAuthClient, NodeOAuthClientOptions } from "@atproto/oauth-client-node";
 import { bookRoutes } from "./books.ts";
 import { LOGIN_TTL } from "./storage.ts";
 import type { openStores } from "./storage.ts";
@@ -31,13 +31,15 @@ export function clientMetadata(origin: string): NodeOAuthClientOptions["clientMe
     grant_types: ["authorization_code", "refresh_token"],
     response_types: ["code"],
     application_type: "web",
-    token_endpoint_auth_method: "none",
+    token_endpoint_auth_method: "private_key_jwt",
+    token_endpoint_auth_signing_alg: "ES256",
     dpop_bound_access_tokens: true,
   };
 }
 
 interface AppOptions {
   origin: string;
+  metadata: NodeOAuthClient["clientMetadata"];
   ownerDid: string;
   ownerHandle: string;
   oauth: ExplorerOAuth;
@@ -48,7 +50,7 @@ const LOGIN_COOKIE = "__Host-record-explorer-login";
 const SESSION_COOKIE = "__Host-record-explorer-session";
 const COOKIE_OPTIONS = { path: "/", secure: true, httpOnly: true, sameSite: "Lax" } as const;
 
-export function createApp({ origin, ownerDid, ownerHandle, oauth, stores }: AppOptions) {
+export function createApp({ origin, metadata, ownerDid, ownerHandle, oauth, stores }: AppOptions) {
   const app = new Hono<{ Variables: { session: ExplorerOAuthSession } }>();
 
   app.use("*", secureHeaders({
@@ -75,7 +77,7 @@ export function createApp({ origin, ownerDid, ownerHandle, oauth, stores }: AppO
   });
 
   app.get("/api/health", (c) => c.json({ status: "ok" }));
-  app.get("/client-metadata.json", (c) => c.json(clientMetadata(origin)));
+  app.get("/client-metadata.json", (c) => c.json(metadata));
 
   app.post("/login", async (c) => {
     c.header("Cache-Control", "no-store");
@@ -154,7 +156,10 @@ export function createApp({ origin, ownerDid, ownerHandle, oauth, stores }: AppO
       console.error("Could not restore owner OAuth session", (error as Error).name);
       return c.json({ error: "The PDS session is temporarily unavailable." }, 502);
     }
-    if (session.did !== ownerDid) return c.json({ error: "Authentication required." }, 401);
+    if (session.did !== ownerDid || !stores.renewBrowserSession(token, ownerDid)) {
+      return c.json({ error: "Authentication required." }, 401);
+    }
+    setCookie(c, SESSION_COOKIE, token, { ...COOKIE_OPTIONS, maxAge: stores.sessionTtl });
     c.set("session", session);
     await next();
   });

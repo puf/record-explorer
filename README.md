@@ -20,7 +20,9 @@ node --env-file=.env backend/server.ts
 
 The server listens on IPv4 loopback. The home page and health endpoint can be checked there. OAuth needs the public HTTPS origin in `BASE_URL`, with `/client-metadata.json` reachable by the authorization server and `/oauth/callback` reachable by the browser. Resolve the owner’s handle to its DID before configuring the server. The DID is the account identifier checked during OAuth.
 
-Books stay on the PDS. SQLite stores expiring browser and OAuth sessions, including OAuth proof keys. A fresh deployment starts with a fresh sign-in. Sign-in requests the base `atproto` scope.
+Books stay on the PDS. Sign-in requests the base `atproto` scope and uses confidential OAuth. SQLite stores the app's signing key, OAuth proof keys, and browser sessions. Successful authenticated visits renew the browser session for 180 days. The identity provider sets the lifetime of the OAuth grant, including any inactivity limit.
+
+Keep the SQLite database private and carry it forward between releases. It contains the signing key that existing confidential OAuth sessions depend on. Only the public key is published in client metadata.
 
 ## Mac mini deployment
 
