@@ -160,6 +160,21 @@ test("an invalid OAuth session clears the browser session and asks the owner to 
   assert.deepEqual(await session.json(), { valid: false });
 });
 
+test("an unexpected OAuth restore failure also sends the browser back to sign-in", async () => {
+  const { app, signIn, failRestore } = fixture(async () => {
+    assert.fail("Book fetching requires a restored OAuth session");
+  });
+  const cookie = await signIn();
+  failRestore(new Error("OAuth token refresh failed"));
+
+  const response = await app.request("/api/books", { headers: { cookie } });
+  assert.equal(response.status, 401);
+  assert.deepEqual(await response.json(), { error: "Please sign in again." });
+  assert.match(response.headers.get("set-cookie") ?? "", /Max-Age=0/i);
+  const session = await app.request("/api/auth/session", { headers: { cookie } });
+  assert.deepEqual(await session.json(), { valid: false });
+});
+
 test("opening Books renews a long-lived cookie and session", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-09T00:00:00Z") });
   const { app, signIn } = fixture(async () => json({ records: [] }));

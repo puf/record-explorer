@@ -148,13 +148,12 @@ export function createApp({ origin, metadata, ownerDid, ownerHandle, oauth, stor
     try {
       session = await oauth.restore(ownerDid);
     } catch (error) {
-      if (isExpectedSessionError(error)) {
-        await stores.deleteBrowserSession(token);
-        deleteCookie(c, SESSION_COOKIE, COOKIE_OPTIONS);
-        return c.json({ error: "Please sign in again." }, 401);
+      if (!isExpectedSessionError(error)) {
+        console.error("Could not restore owner OAuth session", error instanceof Error ? error.name : typeof error);
       }
-      console.error("Could not restore owner OAuth session", (error as Error).name);
-      return c.json({ error: "The PDS session is temporarily unavailable." }, 502);
+      await stores.deleteBrowserSession(token);
+      deleteCookie(c, SESSION_COOKIE, COOKIE_OPTIONS);
+      return c.json({ error: "Please sign in again." }, 401);
     }
     if (session.did !== ownerDid || !stores.renewBrowserSession(token, ownerDid)) {
       return c.json({ error: "Authentication required." }, 401);
