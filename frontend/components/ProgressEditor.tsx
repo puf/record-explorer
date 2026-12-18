@@ -35,12 +35,6 @@ export function ProgressEditor({ record, canEditProgress, onSave }: {
     : 100;
   const valid = draft.trim() !== "" && Number.isSafeInteger(value) && value >= minimum &&
     (maximum === undefined || value <= maximum);
-  const rawId = book.identifiers?.goodreadsId;
-  const edition = typeof rawId === "string" && /^[0-9]+$/.test(rawId);
-  const query = [book.title, book.authors].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
-  const goodreads = edition
-    ? `https://www.goodreads.com/book/show/${rawId}`
-    : `https://www.goodreads.com/search?${new URLSearchParams({ q: query })}`;
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
@@ -127,13 +121,12 @@ export function ProgressEditor({ record, canEditProgress, onSave }: {
           )}
         </div>
         {valid ? (
-          <a href={goodreads} target="_blank" rel="noopener noreferrer" onClick={copyProgress} className={`inline-block ${action}`}>
+          <a href="https://www.goodreads.com/" target="_blank" rel="noopener noreferrer" onClick={copyProgress} className={`inline-block ${action}`}>
             Copy progress and open Goodreads
           </a>
         ) : (
           <button type="button" disabled className={action}>Copy progress and open Goodreads</button>
         )}
-        {!edition && <p className="text-xs text-gray-600">Goodreads will search by title and author.</p>}
         {message && <p role="status" className="text-green-800">{message}</p>}
         {error && <p role="alert" className="text-red-800">{error}</p>}
       </form>

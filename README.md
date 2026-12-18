@@ -8,7 +8,7 @@ The hosted app runs on the Mac mini behind Cloudflare Tunnel. Sign-in is limited
 
 Open **Progress options** on a currently reading book and choose **Authorize BookHive edits** to enable saving. Approve the permission once to update existing `buzz.bookhive.book` records, then use **Edit progress** to save a page number or percentage. If the record changes while you are editing it, refresh the list before trying again.
 
-**Copy progress and open Goodreads** copies the number and opens the matching edition when the record has a Goodreads ID. Otherwise it opens a title and author search. Paste the number and submit it in Goodreads yourself. If the separate Goodreads → BookHive importer resumes, it can replace progress saved here when it imports history.
+**Copy progress and open Goodreads** copies the number and opens the Goodreads homepage. Find the book under **Currently Reading**, choose **Update progress**, and paste and submit the number. If the separate Goodreads → BookHive importer resumes, it can replace progress saved here when it imports history.
 
 ## Run locally
 
