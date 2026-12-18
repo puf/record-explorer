@@ -6,6 +6,7 @@ import { Login } from "./Login.tsx";
 export function App() {
   const [session, setSession] = useState<OAuthSession | null>();
   const [books, setBooks] = useState<AtProtoRecord[]>();
+  const [canEditProgress, setCanEditProgress] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -32,7 +33,10 @@ export function App() {
         }
         const data = await library.json();
         if (!library.ok) throw new Error(data.error || "Could not load your books.");
-        if (!signal.aborted) setBooks(data.books);
+        if (!signal.aborted) {
+          setCanEditProgress(data.canEditProgress === true);
+          setBooks(data.books);
+        }
       } catch (cause) {
         if (!signal.aborted) {
           setError(cause instanceof Error ? cause.message : "Could not load your books.");
@@ -54,6 +58,10 @@ export function App() {
     } catch {
       setError("Could not sign out. Please try again.");
     }
+  }
+
+  function updateBook(saved: AtProtoRecord) {
+    setBooks((records) => records?.map((record) => record.uri === saved.uri ? saved : record));
   }
 
   if (session === null) return <Login />;
@@ -81,7 +89,7 @@ export function App() {
             {error}
           </p>
         )}
-        {session && books ? <Books books={books} /> : !error && (
+        {session && books ? <Books books={books} canEditProgress={canEditProgress} updateBook={updateBook} /> : !error && (
           <p role="status" className="mt-5 text-sm text-gray-600">
             {session ? "Loading books…" : "Checking sign-in…"}
           </p>

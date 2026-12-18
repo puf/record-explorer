@@ -1,9 +1,17 @@
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import type { AtProtoRecord } from "../shared/types.ts";
 import type { ExplorerOAuthSession } from "./app.ts";
 
 const COLLECTION = "buzz.bookhive.book";
 const XRPC = "/xrpc/com.atproto.repo.";
+const READING = "buzz.bookhive.defs#reading";
+export const BOOK_PROGRESS_SCOPE = `repo:${COLLECTION}?action=update` as const;
+
+async function canEditProgress(session: ExplorerOAuthSession): Promise<boolean> {
+  const token = await session.getTokenInfo(false);
+  return token.scope.split(/\s+/).includes(BOOK_PROGRESS_SCOPE);
+}
 
 export function bookRoutes() {
   const books = new Hono<{ Variables: { session: ExplorerOAuthSession } }>();
@@ -22,13 +30,81 @@ export function bookRoutes() {
 
       const page = await response.json() as { records: AtProtoRecord[]; cursor?: string };
       records.push(...page.records);
-      if (!page.cursor) return c.json({ books: records });
+      if (!page.cursor) return c.json({ books: records, canEditProgress: await canEditProgress(session) });
       if (cursors.has(page.cursor)) {
         return c.json({ error: "The PDS returned a repeated cursor." }, 502);
       }
       cursors.add(page.cursor);
       params.set("cursor", page.cursor);
     }
+  });
+
+  books.patch("/:rkey/progress", bodyLimit({ maxSize: 1024 }), async (c) => {
+    const session = c.get("session");
+    if (!await canEditProgress(session)) {
+      return c.json({ error: "Authorize BookHive progress editing before saving." }, 403);
+    }
+
+    const rkey = c.req.param("rkey");
+    const input = await c.req.json<{ cid?: unknown; unit?: unknown; value?: unknown }>()
+      .catch(() => null);
+    if (!/^[A-Za-z0-9._~:-]{1,512}$/.test(rkey) || rkey === "." || rkey === ".." ||
+        typeof input?.cid !== "string" || !/^[A-Za-z0-9]{10,128}$/.test(input.cid)) {
+      return c.json({ error: "Invalid book record or version." }, 400);
+    }
+    const { cid, unit, value } = input;
+    if ((unit !== "page" && unit !== "percent") || typeof value !== "number" ||
+        !Number.isSafeInteger(value) || (unit === "page" ? value < 1 : value < 0 || value > 100)) {
+      return c.json({ error: "Enter a whole page number or a percentage from 0 to 100." }, 400);
+    }
+
+    const address = { repo: session.did, collection: COLLECTION, rkey };
+    const requestedUri = `at://${address.repo}/${address.collection}/${address.rkey}`;
+    const existing = await session.fetchHandler(`${XRPC}getRecord?${new URLSearchParams(address)}`);
+    if (!existing.ok) {
+      return c.json({ error: "Could not read the current book record." }, existing.status === 404 ? 404 : 502);
+    }
+    const record = await existing.json() as AtProtoRecord;
+    if (record.uri !== requestedUri || record.value?.$type !== COLLECTION) {
+      return c.json({ error: "The PDS returned an unexpected book record." }, 502);
+    }
+    const conflict = "This book changed on the PDS. Refresh the page before saving again.";
+    if (record.cid !== cid || record.value.status !== READING) {
+      return c.json({ error: conflict }, 409);
+    }
+
+    const { totalPages } = record.value.bookProgress ?? {};
+    if (unit === "page" && typeof totalPages === "number" && Number.isSafeInteger(totalPages) && totalPages > 0 && value > totalPages) {
+      return c.json({ error: `Enter a page between 1 and ${totalPages}.` }, 400);
+    }
+    const bookProgress = { ...record.value.bookProgress, updatedAt: new Date().toISOString() };
+    if (unit === "page") {
+      bookProgress.currentPage = value;
+      delete bookProgress.percent;
+    } else {
+      bookProgress.percent = value;
+      delete bookProgress.currentPage;
+    }
+    const updated = { ...record.value, bookProgress };
+    const saved = await session.fetchHandler(`${XRPC}putRecord`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...address, record: updated, swapRecord: cid }),
+    });
+    if (!saved.ok) {
+      const result = await saved.json().catch(() => null) as { error?: string } | null;
+      if (saved.status === 409 || result?.error === "InvalidSwap") return c.json({ error: conflict }, 409);
+      if (saved.status === 401 || saved.status === 403) {
+        return c.json({ error: "The PDS declined the update. Authorize progress editing again." }, saved.status === 401 ? 401 : 403);
+      }
+      return c.json({ error: "The PDS could not save reading progress." }, 502);
+    }
+    const result = await saved.json() as { uri?: string; cid?: string };
+    if (result.uri !== requestedUri || typeof result.cid !== "string") {
+      return c.json({ error: "The PDS returned an unexpected result. Refresh the page before retrying." }, 502);
+    }
+
+    return c.json({ record: { ...record, cid: result.cid, value: updated } });
   });
 
   return books;

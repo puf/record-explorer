@@ -1,5 +1,12 @@
 import React, { useState } from "react";
 
+export async function startSignIn(progress = false) {
+  const response = await fetch(progress ? "/login?progress=1" : "/login", { method: "POST" });
+  const data = await response.json();
+  if (!response.ok || typeof data.url !== "string") throw new Error(data.error);
+  globalThis.location.assign(data.url);
+}
+
 export function Login() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -8,10 +15,7 @@ export function Login() {
     setLoading(true);
     setError("");
     try {
-      const response = await fetch("/login", { method: "POST" });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error);
-      globalThis.location.assign(data.url);
+      await startSignIn();
     } catch {
       setError("Could not start sign-in. Please try again.");
       setLoading(false);

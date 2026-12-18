@@ -5,12 +5,17 @@ import { bookDateLabel, bookFormatLabel, bookProgressLabel, bookStatusLabel, boo
 import { BOOK_SECTIONS, BOOK_SORT_OPTIONS, bookListDate, bookSection, filterAndSortBooks } from "../lib/book_list.ts";
 import type { BookSort } from "../lib/book_list.ts";
 import { BookDetails } from "./BookDetails.tsx";
+import { ProgressEditor } from "./ProgressEditor.tsx";
 import { Pagination } from "./Pagination.tsx";
 
 const BOOKS_PER_PAGE = 50;
 const controlClass = "mt-1 block w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600";
 
-export function Books({ books }: { books: AtProtoRecord[] }) {
+export function Books({ books, canEditProgress, updateBook }: {
+  books: AtProtoRecord[];
+  canEditProgress: boolean;
+  updateBook: (record: AtProtoRecord) => void;
+}) {
   const [selected, setSelected] = useState<AtProtoRecord | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<BookStatus | null>(null);
@@ -84,6 +89,8 @@ export function Books({ books }: { books: AtProtoRecord[] }) {
               <BookRow
                 key={record.uri}
                 record={record}
+                canEditProgress={canEditProgress}
+                updateBook={updateBook}
                 showStatus={heading === "Other books" || (!heading && !statusFilter)}
                 open={() => setSelected(record)}
               />
@@ -98,13 +105,16 @@ export function Books({ books }: { books: AtProtoRecord[] }) {
   );
 }
 
-function BookRow({ record, showStatus, open }: {
+function BookRow({ record, showStatus, open, canEditProgress, updateBook }: {
   record: AtProtoRecord;
   showStatus: boolean;
   open: () => void;
+  canEditProgress: boolean;
+  updateBook: (record: AtProtoRecord) => void;
 }) {
   const book = record.value;
-  const progress = bookSection(book) === 0 ? bookProgressLabel(book.bookProgress) : undefined;
+  const reading = bookSection(book) === 0;
+  const progress = reading ? bookProgressLabel(book.bookProgress) : undefined;
   const { label, value } = bookListDate(book);
   const date = bookDateLabel(value);
   const format = bookFormatLabel(book.format);
@@ -132,6 +142,9 @@ function BookRow({ record, showStatus, open }: {
         <p className="text-sm text-gray-600 sm:col-start-3">
           {label} <time dateTime={value} className="whitespace-nowrap">{date}</time>
         </p>
+      )}
+      {reading && (
+        <ProgressEditor record={record} canEditProgress={canEditProgress} onSave={updateBook} />
       )}
     </li>
   );

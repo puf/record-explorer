@@ -6,6 +6,7 @@ export interface BookRecord {
   createdAt: string;
   status: string;
   format?: string;
+  identifiers?: { goodreadsId?: string };
   bookProgress?: {
     currentPage?: number;
     totalPages?: number;
@@ -51,3 +52,5 @@ export interface OAuthSession {
   did: string;
   handle: string;
 }
+
+export type ProgressUnit = "page" | "percent";

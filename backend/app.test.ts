@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JoseKey, NodeOAuthClient, requestLocalLock, TokenInvalidError } from "@atproto/oauth-client-node";
 import { clientMetadata, createApp } from "./app.ts";
+import { BOOK_PROGRESS_SCOPE } from "./books.ts";
 import { openStores } from "./storage.ts";
 import type { ExplorerOAuth } from "./app.ts";
 
@@ -13,25 +14,27 @@ const uri = `at://${ownerDid}/buzz.bookhive.book/example`;
 
 const json = (value: unknown, status = 200) => Response.json(value, { status });
 
-function fixture(fetchHandler: ExplorerOAuthSession["fetchHandler"] = async () => json({})) {
+function fixture(fetchHandler: ExplorerOAuthSession["fetchHandler"] = async () => json({}), scope = "atproto") {
   const stores = openStores(":memory:");
   let appState = "";
   let did = ownerDid;
   let clientDid = "";
+  let requestedScope = "";
+  const getTokenInfo = async () => ({ scope });
   let restoreError: Error | undefined;
   const oauth: ExplorerOAuth = {
     async authorize(input, options) {
-      assert.equal(options.scope, "atproto");
+      requestedScope = options.scope;
       clientDid = input;
       appState = options.state;
       return new URL("https://authorization.example/authorize");
     },
     async callback() {
-      return { session: { did, fetchHandler }, state: appState };
+      return { session: { did, fetchHandler, getTokenInfo }, state: appState };
     },
     async restore() {
       if (restoreError) throw restoreError;
-      return { did, fetchHandler };
+      return { did, fetchHandler, getTokenInfo };
     },
     async browserState(state) {
       return state === "server-state" ? appState : undefined;
@@ -49,8 +52,8 @@ function fixture(fetchHandler: ExplorerOAuthSession["fetchHandler"] = async () =
   });
   const cookie = (response: Response) => response.headers.get("set-cookie")?.split(";")[0] ?? "";
 
-  async function beginLogin() {
-    return app.request("/login", {
+  async function beginLogin(progress = false) {
+    return app.request(progress ? "/login?progress=1" : "/login", {
       method: "POST",
       headers: { origin },
     });
@@ -74,6 +77,7 @@ function fixture(fetchHandler: ExplorerOAuthSession["fetchHandler"] = async () =
     finishLogin,
     signIn,
     clientDid: () => clientDid,
+    requestedScope: () => requestedScope,
     setDid(value: string) { did = value; },
     failRestore(error: Error) { restoreError = error; },
   };
@@ -88,7 +92,7 @@ test("OAuth metadata advertises confidential auth and only the public signing ke
   const metadata = await response.json();
   assert.equal(metadata.client_id, `${origin}/client-metadata.json`);
   assert.deepEqual(metadata.redirect_uris, [`${origin}/oauth/callback`]);
-  assert.equal(metadata.scope, "atproto");
+  assert.equal(metadata.scope, `atproto ${BOOK_PROGRESS_SCOPE}`);
   assert.equal(metadata.token_endpoint_auth_method, "private_key_jwt");
   assert.equal(metadata.token_endpoint_auth_signing_alg, "ES256");
   assert.equal(metadata.jwks.keys.length, 1);
@@ -134,7 +138,7 @@ test("book listing fetches every PDS page", async () => {
       : json({ records: [1], cursor: "next" });
   });
   const response = await app.request("/api/books", { headers: { cookie: await signIn() } });
-  assert.deepEqual(await response.json(), { books: [1, 2] });
+  assert.deepEqual(await response.json(), { books: [1, 2], canEditProgress: false });
 });
 
 test("the signed-in Books API has no status update route", async () => {
@@ -201,4 +205,113 @@ test("renewal cannot recreate a browser session after sign-out", async () => {
   await stores.deleteBrowserSession(token);
   assert.equal(stores.renewBrowserSession(token, ownerDid), false);
   assert.equal(await stores.getBrowserSession(token), undefined);
+});
+
+const prevCid = "bafyreifp7lzner2wqs5bwd32fupkp2xqoiaq7gt42h2qyktcxqw4h5jh6i";
+const nextCid = "bafyreiaudfp2i77opr4vl3wa6lutcrgvqhrgmrydiqh4myihlktwnehnda";
+const writeScope = `atproto ${BOOK_PROGRESS_SCOPE}`;
+const readingBook = {
+  $type: "buzz.bookhive.book",
+  status: "buzz.bookhive.defs#reading",
+  identifiers: { goodreadsId: "123" },
+  review: "Keep this",
+  bookProgress: { currentPage: 45, totalPages: 200, currentChapter: 3, updatedAt: "2026-12-08T20:00:00.000Z" },
+};
+
+const patch = (app: ReturnType<typeof createApp>, cookie: string, data: unknown,
+    requestOrigin = origin, rkey = "example") => app.request(`/api/books/${rkey}/progress`, {
+  method: "PATCH",
+  headers: { cookie, origin: requestOrigin, "Content-Type": "application/json" },
+  body: JSON.stringify(data),
+});
+
+test("a progress sign-in asks for the exact update scope while regular sign-in stays read-only", async () => {
+  const { beginLogin, requestedScope } = fixture();
+  assert.equal((await beginLogin()).status, 200);
+  assert.equal(requestedScope(), "atproto");
+  assert.equal((await beginLogin(true)).status, 200);
+  assert.equal(requestedScope(), "atproto repo:buzz.bookhive.book?action=update");
+});
+
+test("only an authorized owner can attempt a progress update", async () => {
+  const denyFetch = async () => assert.fail("Must stop before contacting the PDS");
+  const { app, signIn } = fixture(denyFetch);
+  const input = { cid: prevCid, unit: "page", value: 85 };
+  assert.equal((await patch(app, "", input)).status, 401);
+  const cookie = await signIn();
+  assert.equal((await patch(app, cookie, input, "https://elsewhere.example")).status, 403);
+  assert.equal((await patch(app, cookie, input)).status, 403);
+  const allowed = fixture(denyFetch, writeScope);
+  const allowedCookie = await allowed.signIn();
+  for (const wrong of [{ unit: "page", value: 0 }, { unit: "page", value: 1.5 },
+    { unit: "page", value: "10" }, { unit: "percent", value: 101 },
+    { unit: "percent", value: -1 }, { unit: "other", value: 20 }]) {
+    assert.equal((await patch(allowed.app, allowedCookie, { cid: prevCid, ...wrong })).status, 400);
+  }
+  assert.equal((await patch(allowed.app, allowedCookie, input, origin, "bad%2Fkey")).status, 400);
+});
+
+test("saving progress preserves unrelated fields, uses the displayed CID, and returns the updated record", async () => {
+  const { app, signIn } = fixture(async (path, options) => {
+    if (path.startsWith("/xrpc/com.atproto.repo.getRecord?")) {
+      const url = new URL(path, origin);
+      assert.equal(url.searchParams.get("repo"), ownerDid);
+      assert.equal(url.searchParams.get("collection"), "buzz.bookhive.book");
+      assert.equal(url.searchParams.get("rkey"), "example");
+      return json({ uri, cid: prevCid, value: readingBook });
+    }
+    assert.equal(path, "/xrpc/com.atproto.repo.putRecord");
+    const body = JSON.parse(String(options?.body));
+    assert.equal(body.repo, ownerDid);
+    assert.equal(body.collection, "buzz.bookhive.book");
+    assert.equal(body.rkey, "example");
+    assert.equal(body.swapRecord, prevCid);
+    assert.deepEqual(body.record, { ...readingBook, bookProgress: {
+      percent: 55, totalPages: 200, currentChapter: 3, updatedAt: body.record.bookProgress.updatedAt,
+    } });
+    assert.ok(Number.isFinite(Date.parse(body.record.bookProgress.updatedAt)));
+    return json({ uri, cid: nextCid });
+  }, writeScope);
+  const response = await patch(app, await signIn(), { cid: prevCid, unit: "percent", value: 55 });
+  assert.equal(response.status, 200);
+  const { record } = await response.json();
+  assert.equal(record.cid, nextCid);
+  assert.equal(record.value.bookProgress.percent, 55);
+  assert.equal(record.value.bookProgress.currentPage, undefined);
+});
+
+test("saving a page replaces the percentage without dropping the total page count", async () => {
+  const value = { ...readingBook, bookProgress: { percent: 20, totalPages: 200 } };
+  const { app, signIn } = fixture(async (path, options) => {
+    if (path.includes("getRecord?")) return json({ uri, cid: prevCid, value });
+    const { record, swapRecord } = JSON.parse(String(options?.body));
+    assert.equal(swapRecord, prevCid);
+    assert.equal(record.bookProgress.currentPage, 200);
+    assert.equal(record.bookProgress.totalPages, 200);
+    assert.equal(record.bookProgress.percent, undefined);
+    return json({ uri, cid: nextCid });
+  }, writeScope);
+  const response = await patch(app, await signIn(), { cid: prevCid, unit: "page", value: 200 });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).record.value.bookProgress.currentPage, 200);
+});
+
+test("progress writes reject stale or non-reading records and surface PDS swap races", async () => {
+  let current = { uri, cid: nextCid, value: readingBook };
+  let writes = 0;
+  const { app, signIn } = fixture(async (path) => {
+    if (path.includes("getRecord?")) return json(current);
+    writes++;
+    return json({ error: "InvalidSwap" }, 400);
+  }, writeScope);
+  const cookie = await signIn();
+  const input = { cid: prevCid, unit: "page", value: 125 };
+  assert.equal((await patch(app, cookie, input)).status, 409);
+  current = { uri, cid: prevCid, value: { ...readingBook, status: "buzz.bookhive.defs#finished" } };
+  assert.equal((await patch(app, cookie, input)).status, 409);
+  current = { uri, cid: prevCid, value: readingBook };
+  assert.equal((await patch(app, cookie, { ...input, value: 201 })).status, 400);
+  assert.equal(writes, 0);
+  assert.equal((await patch(app, cookie, input)).status, 409);
+  assert.equal(writes, 1);
 });
