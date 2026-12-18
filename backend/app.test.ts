@@ -209,7 +209,9 @@ test("renewal cannot recreate a browser session after sign-out", async () => {
 
 const prevCid = "bafyreifp7lzner2wqs5bwd32fupkp2xqoiaq7gt42h2qyktcxqw4h5jh6i";
 const nextCid = "bafyreiaudfp2i77opr4vl3wa6lutcrgvqhrgmrydiqh4myihlktwnehnda";
+const commitCid = "bafyreihnvg5ukeubbsweywrirl4zslgik7r72yyngm77rrpnourkkhmzzq";
 const writeScope = `atproto ${BOOK_PROGRESS_SCOPE}`;
+const savedUpdate = { results: [{ $type: "com.atproto.repo.applyWrites#updateResult", uri, cid: nextCid }] };
 const readingBook = {
   $type: "buzz.bookhive.book",
   status: "buzz.bookhive.defs#reading",
@@ -251,26 +253,35 @@ test("only an authorized owner can attempt a progress update", async () => {
   assert.equal((await patch(allowed.app, allowedCookie, input, origin, "bad%2Fkey")).status, 400);
 });
 
-test("saving progress preserves unrelated fields, uses the displayed CID, and returns the updated record", async () => {
+test("update-only access saves progress with the repo commit guard and preserves unrelated fields", async () => {
+  let readCommit = false;
   const { app, signIn } = fixture(async (path, options) => {
+    if (path.startsWith("/xrpc/com.atproto.sync.getLatestCommit?")) {
+      assert.equal(new URL(path, origin).searchParams.get("did"), ownerDid);
+      readCommit = true;
+      return json({ cid: commitCid });
+    }
     if (path.startsWith("/xrpc/com.atproto.repo.getRecord?")) {
+      assert.equal(readCommit, true, "the commit must be read before the current record");
       const url = new URL(path, origin);
       assert.equal(url.searchParams.get("repo"), ownerDid);
       assert.equal(url.searchParams.get("collection"), "buzz.bookhive.book");
       assert.equal(url.searchParams.get("rkey"), "example");
       return json({ uri, cid: prevCid, value: readingBook });
     }
-    assert.equal(path, "/xrpc/com.atproto.repo.putRecord");
+    assert.equal(path, "/xrpc/com.atproto.repo.applyWrites");
     const body = JSON.parse(String(options?.body));
-    assert.equal(body.repo, ownerDid);
-    assert.equal(body.collection, "buzz.bookhive.book");
-    assert.equal(body.rkey, "example");
-    assert.equal(body.swapRecord, prevCid);
-    assert.deepEqual(body.record, { ...readingBook, bookProgress: {
-      percent: 55, totalPages: 200, currentChapter: 3, updatedAt: body.record.bookProgress.updatedAt,
-    } });
-    assert.ok(Number.isFinite(Date.parse(body.record.bookProgress.updatedAt)));
-    return json({ uri, cid: nextCid });
+    const updatedAt = body.writes[0].value.bookProgress.updatedAt;
+    assert.deepEqual(body, {
+      repo: ownerDid,
+      swapCommit: commitCid,
+      writes: [{
+        $type: "com.atproto.repo.applyWrites#update", collection: "buzz.bookhive.book", rkey: "example",
+        value: { ...readingBook, bookProgress: { percent: 55, totalPages: 200, currentChapter: 3, updatedAt } },
+      }],
+    });
+    assert.ok(Number.isFinite(Date.parse(updatedAt)));
+    return json(savedUpdate);
   }, writeScope);
   const response = await patch(app, await signIn(), { cid: prevCid, unit: "percent", value: 55 });
   assert.equal(response.status, 200);
@@ -283,13 +294,14 @@ test("saving progress preserves unrelated fields, uses the displayed CID, and re
 test("saving a page replaces the percentage without dropping the total page count", async () => {
   const value = { ...readingBook, bookProgress: { percent: 20, totalPages: 200 } };
   const { app, signIn } = fixture(async (path, options) => {
+    if (path.includes("getLatestCommit?")) return json({ cid: commitCid });
     if (path.includes("getRecord?")) return json({ uri, cid: prevCid, value });
-    const { record, swapRecord } = JSON.parse(String(options?.body));
-    assert.equal(swapRecord, prevCid);
-    assert.equal(record.bookProgress.currentPage, 200);
-    assert.equal(record.bookProgress.totalPages, 200);
-    assert.equal(record.bookProgress.percent, undefined);
-    return json({ uri, cid: nextCid });
+    const { writes } = JSON.parse(String(options?.body));
+    const { bookProgress } = writes[0].value;
+    assert.equal(bookProgress.currentPage, 200);
+    assert.equal(bookProgress.totalPages, 200);
+    assert.equal(bookProgress.percent, undefined);
+    return json(savedUpdate);
   }, writeScope);
   const response = await patch(app, await signIn(), { cid: prevCid, unit: "page", value: 200 });
   assert.equal(response.status, 200);
@@ -300,6 +312,7 @@ test("progress writes reject stale or non-reading records and surface PDS swap r
   let current = { uri, cid: nextCid, value: readingBook };
   let writes = 0;
   const { app, signIn } = fixture(async (path) => {
+    if (path.includes("getLatestCommit?")) return json({ cid: commitCid });
     if (path.includes("getRecord?")) return json(current);
     writes++;
     return json({ error: "InvalidSwap" }, 400);
@@ -314,4 +327,13 @@ test("progress writes reject stale or non-reading records and surface PDS swap r
   assert.equal(writes, 0);
   assert.equal((await patch(app, cookie, input)).status, 409);
   assert.equal(writes, 1);
+});
+
+test("progress writes stop when the PDS does not provide a repository version", async () => {
+  const { app, signIn } = fixture(async (path) => {
+    assert.match(path, /^\/xrpc\/com\.atproto\.sync\.getLatestCommit\?/);
+    return json({});
+  }, writeScope);
+  const response = await patch(app, await signIn(), { cid: prevCid, unit: "page", value: 125 });
+  assert.equal(response.status, 502);
 });
