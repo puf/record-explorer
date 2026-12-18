@@ -1,24 +1,34 @@
 import React, { useEffect, useRef } from "react";
 import type { AtProtoRecord } from "../../shared/types.ts";
 import { bookDateLabel, bookFormatLabel, bookProgressLabel, bookStatusLabel, bookTitle } from "../lib/book_display.ts";
+import { bookSection } from "../lib/book_list.ts";
+import { ProgressEditor } from "./ProgressEditor.tsx";
 
-export function BookDetails({ record, onClose }: { record: AtProtoRecord; onClose: () => void }) {
+export function BookDetails({ record, canEditProgress, onSaveProgress, onClose }: {
+  record: AtProtoRecord;
+  canEditProgress: boolean;
+  onSaveProgress: (record: AtProtoRecord) => void;
+  onClose: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (dialog.current && !dialog.current.open) dialog.current.showModal();
   }, []);
 
   const book = record.value;
+  const reading = bookSection(book) === 0;
   const fields = [
     ["Status", bookStatusLabel(book.status)],
     ["Format", bookFormatLabel(book.format)],
-    ["Progress", bookProgressLabel(book.bookProgress)],
+    ["Progress", reading
+      ? <ProgressEditor record={record} canEditProgress={canEditProgress} onSave={onSaveProgress} />
+      : bookProgressLabel(book.bookProgress)],
     ["Progress updated", bookDateLabel(book.bookProgress?.updatedAt)],
     ["Started", bookDateLabel(book.startedAt)],
     ["Finished", bookDateLabel(book.finishedAt)],
     ["Added", bookDateLabel(book.createdAt)],
     ["Rating", typeof book.stars === "number" && Number.isFinite(book.stars) ? `${book.stars}/10` : undefined],
-  ];
+  ] as const;
 
   return (
     <dialog
@@ -43,7 +53,7 @@ export function BookDetails({ record, onClose }: { record: AtProtoRecord; onClos
 
       <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-gray-200 pt-4 text-sm">
         {fields.filter(([, value]) => value).map(([label, value]) => (
-          <div key={label} className="min-w-0 break-words">
+          <div key={label} className={`min-w-0 break-words${label === "Progress" && reading ? " col-span-2" : ""}`}>
             <dt className="text-gray-600">{label}</dt>
             <dd className="font-medium">{value}</dd>
           </div>

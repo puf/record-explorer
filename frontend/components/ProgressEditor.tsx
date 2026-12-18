@@ -1,5 +1,6 @@
 import React, { useId, useState } from "react";
 import type { AtProtoRecord, ProgressUnit } from "../../shared/types.ts";
+import { bookProgressLabel } from "../lib/book_display.ts";
 import { startSignIn } from "./Login.tsx";
 
 const control = "rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm";
@@ -12,6 +13,8 @@ export function ProgressEditor({ record, canEditProgress, onSave }: {
 }) {
   const book = record.value;
   const inputId = useId();
+  const formId = useId();
+  const savedProgress = bookProgressLabel(book.bookProgress);
   const hasPage = book.bookProgress?.currentPage !== undefined;
   const hasPercent = book.bookProgress?.percent !== undefined;
   const initialUnit = hasPage === hasPercent
@@ -21,6 +24,7 @@ export function ProgressEditor({ record, canEditProgress, onSave }: {
     unit === "page" ? book.bookProgress?.currentPage : book.bookProgress?.percent;
   const [unit, setUnit] = useState<ProgressUnit>(initialUnit);
   const [draft, setDraft] = useState(String(progressAt(initialUnit) ?? ""));
+  const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [needsAuthorization, setNeedsAuthorization] = useState(false);
   const [error, setError] = useState("");
@@ -84,11 +88,20 @@ export function ProgressEditor({ record, canEditProgress, onSave }: {
   }
 
   return (
-    <details className="mt-1 text-sm sm:col-span-3">
-      <summary className="inline-flex cursor-pointer font-medium text-blue-800 hover:underline">
-        {canEditProgress ? "Edit progress" : "Progress options"}
-      </summary>
-      <form onSubmit={save} className="mt-2 space-y-2 rounded-md bg-gray-50 p-3">
+    <>
+      <div className="flex flex-wrap items-center gap-x-2">
+        {savedProgress && <span>{savedProgress}</span>}
+        <button
+          type="button"
+          aria-expanded={editing}
+          aria-controls={formId}
+          onClick={() => setEditing((open) => !open)}
+          className={action}
+        >
+          {savedProgress ? "Edit progress" : "Add progress"}
+        </button>
+      </div>
+      <form id={formId} hidden={!editing} onSubmit={save} className="mt-2 space-y-2 rounded-md bg-gray-50 p-3 font-normal">
         <div className="flex flex-wrap items-end gap-2">
           <label className="grid gap-1">Unit
             <select className={control} value={unit} disabled={busy} onChange={(event) => {
@@ -130,6 +143,6 @@ export function ProgressEditor({ record, canEditProgress, onSave }: {
         {message && <p role="status" className="text-green-800">{message}</p>}
         {error && <p role="alert" className="text-red-800">{error}</p>}
       </form>
-    </details>
+    </>
   );
 }

@@ -5,7 +5,6 @@ import { bookDateLabel, bookFormatLabel, bookProgressLabel, bookStatusLabel, boo
 import { BOOK_SECTIONS, BOOK_SORT_OPTIONS, bookListDate, bookSection, filterAndSortBooks } from "../lib/book_list.ts";
 import type { BookSort } from "../lib/book_list.ts";
 import { BookDetails } from "./BookDetails.tsx";
-import { ProgressEditor } from "./ProgressEditor.tsx";
 import { Pagination } from "./Pagination.tsx";
 
 const BOOKS_PER_PAGE = 50;
@@ -16,12 +15,13 @@ export function Books({ books, canEditProgress, updateBook }: {
   canEditProgress: boolean;
   updateBook: (record: AtProtoRecord) => void;
 }) {
-  const [selected, setSelected] = useState<AtProtoRecord | null>(null);
+  const [selectedUri, setSelectedUri] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<BookStatus | null>(null);
   const [sort, setSort] = useState<BookSort>("reading-first");
   const [page, setPage] = useState(0);
 
+  const selected = selectedUri ? books.find((record) => record.uri === selectedUri) : undefined;
   const matches = useMemo(() => filterAndSortBooks(books, { searchQuery, statusFilter, sort }),
     [books, searchQuery, statusFilter, sort]);
   const totalPages = Math.ceil(matches.length / BOOKS_PER_PAGE);
@@ -89,10 +89,8 @@ export function Books({ books, canEditProgress, updateBook }: {
               <BookRow
                 key={record.uri}
                 record={record}
-                canEditProgress={canEditProgress}
-                updateBook={updateBook}
                 showStatus={heading === "Other books" || (!heading && !statusFilter)}
-                open={() => setSelected(record)}
+                open={() => setSelectedUri(record.uri)}
               />
             ))}
           </ul>
@@ -100,17 +98,23 @@ export function Books({ books, canEditProgress, updateBook }: {
       ))}
 
       {totalPages > 1 && <Pagination currentPage={page} totalPages={totalPages} onPageChange={setPage} />}
-      {selected && <BookDetails record={selected} onClose={() => setSelected(null)} />}
+      {selected && (
+        <BookDetails
+          key={selected.uri}
+          record={selected}
+          canEditProgress={canEditProgress}
+          onSaveProgress={updateBook}
+          onClose={() => setSelectedUri(null)}
+        />
+      )}
     </div>
   );
 }
 
-function BookRow({ record, showStatus, open, canEditProgress, updateBook }: {
+function BookRow({ record, showStatus, open }: {
   record: AtProtoRecord;
   showStatus: boolean;
   open: () => void;
-  canEditProgress: boolean;
-  updateBook: (record: AtProtoRecord) => void;
 }) {
   const book = record.value;
   const reading = bookSection(book) === 0;
@@ -142,9 +146,6 @@ function BookRow({ record, showStatus, open, canEditProgress, updateBook }: {
         <p className="text-sm text-gray-600 sm:col-start-3">
           {label} <time dateTime={value} className="whitespace-nowrap">{date}</time>
         </p>
-      )}
-      {reading && (
-        <ProgressEditor record={record} canEditProgress={canEditProgress} onSave={updateBook} />
       )}
     </li>
   );
